@@ -13,6 +13,11 @@ autom4te.cache/*
 m4/*
 *.swp
 *.patch
+test-driver
+tests/.libs/
+tests/test-rose-live-nonce
+tests/*.log
+tests/*.trs
 aclocal.m4
 config.h
 config.log

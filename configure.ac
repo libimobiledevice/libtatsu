@@ -98,6 +98,7 @@ Makefile
 src/Makefile
 src/libtatsu-1.0.pc
 include/Makefile
+tests/Makefile
 ])
 AC_OUTPUT
 
