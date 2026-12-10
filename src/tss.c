@@ -1264,6 +1264,7 @@ int tss_request_add_rose_tags(plist_t request, plist_t parameters, plist_t overr
 	plist_dict_copy_uint(request, parameters, "Rap,ChipID", NULL);
 	plist_dict_copy_uint(request, parameters, "Rap,ECID", NULL);
 	plist_dict_copy_data(request, parameters, "Rap,Nonce", NULL);
+	plist_dict_copy_bool(request, parameters, "Rap,SocLiveNonce", NULL);
 	plist_dict_copy_bool(request, parameters, "Rap,ProductionMode", NULL);
 	plist_dict_copy_uint(request, parameters, "Rap,SecurityDomain", NULL);
 	plist_dict_copy_bool(request, parameters, "Rap,SecurityMode", NULL);
