@@ -69,6 +69,11 @@ LIBTATSU_API int tss_response_get_path_by_entry(plist_t response, const char* en
 LIBTATSU_API int tss_response_get_blob_by_path(plist_t response, const char* path, unsigned char** blob);
 LIBTATSU_API int tss_response_get_blob_by_entry(plist_t response, const char* entry, unsigned char** blob);
 
+/* Enable (1, default) or disable (0) TLS certificate and host verification.
+ * When enabled, the built-in plain http URLs are not used; however,
+ * a custom URL passed to tss_request_send() is always used as given. */
+LIBTATSU_API void tss_set_ssl_verify(int enable);
+
 LIBTATSU_API void tss_set_debug_level(int level);
 
 #ifdef __cplusplus

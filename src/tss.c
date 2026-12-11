@@ -60,6 +60,7 @@ typedef struct {
 
 
 static int debug_level = 0;
+static int ssl_verify = 1;
 
 static void error(const char* fmt, ...)
 {
@@ -1722,6 +1723,7 @@ plist_t tss_request_send(plist_t tss_request, const char* server_url_string)
 	int status_code = -1;
 	int retry = 0;
 	int max_retries = 15;
+	int url_index = 0;
 	unsigned int size = 0;
 	char curl_error_message[CURL_ERROR_SIZE];
 
@@ -1771,8 +1773,9 @@ plist_t tss_request_send(plist_t tss_request, const char* server_url_string)
 		}
 		response->content[0] = '\0';
 
-		/* disable SSL verification to allow download from untrusted https locations */
-		curl_easy_setopt(handle, CURLOPT_SSL_VERIFYPEER, 0);
+		/* SSL verification is enabled by default; it can be disabled with tss_set_ssl_verify(0) to allow download from untrusted https locations */
+		curl_easy_setopt(handle, CURLOPT_SSL_VERIFYPEER, ssl_verify ? 1L : 0L);
+		curl_easy_setopt(handle, CURLOPT_SSL_VERIFYHOST, ssl_verify ? 2L : 0L);
 
 		curl_easy_setopt(handle, CURLOPT_ERRORBUFFER, curl_error_message);
 		curl_easy_setopt(handle, CURLOPT_WRITEFUNCTION, (curl_write_callback)&tss_write_callback);
@@ -1785,9 +1788,14 @@ plist_t tss_request_send(plist_t tss_request, const char* server_url_string)
 			curl_easy_setopt(handle, CURLOPT_URL, server_url_string);
 			debug("Request URL set to %s\n", server_url_string);
 		} else {
-			int url_index = (retry - 1) % 6;
-			curl_easy_setopt(handle, CURLOPT_URL, urls[url_index]);
-			debug("Request URL set to %s\n", urls[url_index]);
+			const char* url;
+			do {
+				url = urls[url_index];
+				url_index = (url_index + 1) % 6;
+				/* with verification enabled, skip the plain http URLs */
+			} while (ssl_verify && strncmp(url, "http:", 5) == 0);
+			curl_easy_setopt(handle, CURLOPT_URL, url);
+			debug("Request URL set to %s\n", url);
 		}
 		if (debug_level >= 2) {
 			curl_easy_setopt(handle, CURLOPT_VERBOSE, 1L);
@@ -2035,6 +2043,11 @@ int tss_response_get_blob_by_entry(plist_t response, const char* entry, unsigned
 
 	*blob = (unsigned char*)blob_data;
 	return 0;
+}
+
+void tss_set_ssl_verify(int enable)
+{
+	ssl_verify = enable ? 1 : 0;
 }
 
 void tss_set_debug_level(int level)
