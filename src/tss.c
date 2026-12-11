@@ -1753,11 +1753,22 @@ plist_t tss_request_send(plist_t tss_request, const char* server_url_string)
 		response = malloc(sizeof(tss_response));
 		if (response == NULL) {
 			fprintf(stderr, "Unable to allocate sufficient memory\n");
+			curl_slist_free_all(header);
+			curl_easy_cleanup(handle);
+			free(request);
 			return NULL;
 		}
 
 		response->length = 0;
 		response->content = malloc(1);
+		if (response->content == NULL) {
+			fprintf(stderr, "Unable to allocate sufficient memory\n");
+			free(response);
+			curl_slist_free_all(header);
+			curl_easy_cleanup(handle);
+			free(request);
+			return NULL;
+		}
 		response->content[0] = '\0';
 
 		/* disable SSL verification to allow download from untrusted https locations */
@@ -1784,9 +1795,18 @@ plist_t tss_request_send(plist_t tss_request, const char* server_url_string)
 
 		debug("Sending TSS request attempt %d... ", retry);
 
-		curl_easy_perform(handle);
+		CURLcode curl_res = curl_easy_perform(handle);
 		curl_slist_free_all(header);
 		curl_easy_cleanup(handle);
+
+		if (curl_res != CURLE_OK) {
+			error("%s\n", curl_error_message[0] ? curl_error_message : curl_easy_strerror(curl_res));
+			free(response->content);
+			free(response);
+			response = NULL;
+			sleep(2);
+			continue;
+		}
 
 		if (strstr(response->content, "MESSAGE=SUCCESS")) {
 			status_code = 0;
@@ -1859,6 +1879,12 @@ plist_t tss_request_send(plist_t tss_request, const char* server_url_string)
 	plist_from_xml(tss_data, tss_size, &tss_resp);
 	free(response->content);
 	free(response);
+
+	if (!tss_resp) {
+		error("ERROR: Unable to parse TSS response\n");
+		free(request);
+		return NULL;
+	}
 
 	debug_plist(tss_resp);
 
