@@ -1,3 +1,23 @@
+Version 1.2.0
+~~~~~~~~~~~~~
+
+Changes:
+- Add tss_set_ssl_verify() to the API to control TLS certificate and host
+  verification
+- Enable TLS verification by default; the plain http URLs are no longer used
+  unless verification is disabled with tss_set_ssl_verify(0). A custom URL
+  passed to tss_request_send() is always used as given.
+- Embed the Apple Root CA and use it to verify the default TSS URLs and custom
+  https://*.apple.com URLs, since many CA stores (e.g. on Linux) lack it
+  (with libcurl older than 7.77 it is passed as a temporary file)
+- Preserve optional Rose live nonce in TSS requests
+
+Fixes:
+- Check the results of curl_easy_perform() and plist_from_xml() in
+  tss_request_send()
+- Fix memory leak in tss_request_send() when allocating the response fails
+
+
 Version 1.1.1
 ~~~~~~~~~~~~~
 
