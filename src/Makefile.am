@@ -10,7 +10,8 @@ libtatsu_la_LIBADD =
 libtatsu_la_SOURCES =	\
 	tss.c \
 	tatsu.c \
-	common.h
+	common.h \
+	apple_root_ca.h
 
 if WIN32
 libtatsu_la_LDFLAGS += -avoid-version -static-libgcc

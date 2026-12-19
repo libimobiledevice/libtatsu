@@ -31,9 +31,13 @@
 
 #ifndef _MSC_VER
 #include <unistd.h>
+#include <strings.h>
 #else
 #include <windows.h>
 #define sleep(n) Sleep(n * 1000)
+#define unlink _unlink
+#include <io.h>
+#define strncasecmp _strnicmp
 #endif
 
 #include <curl/curl.h>
@@ -41,6 +45,7 @@
 
 #include "common.h"
 #include "libtatsu/tss.h"
+#include "apple_root_ca.h"
 
 #define USER_AGENT_STRING "InetURL/1.0"
 
@@ -61,6 +66,78 @@ typedef struct {
 
 static int debug_level = 0;
 static int ssl_verify = 1;
+
+/* writes the embedded Apple Root CA to a temporary file; returns its path (caller frees and unlinks) or NULL */
+static char* write_apple_ca_tempfile(void)
+{
+	char* path = NULL;
+	FILE* f = NULL;
+#ifdef _WIN32
+	char dir[MAX_PATH];
+	char tmp[MAX_PATH];
+	if (!GetTempPathA(sizeof(dir), dir) || !GetTempFileNameA(dir, "tss", 0, tmp)) {
+		return NULL;
+	}
+	path = strdup(tmp);
+	f = path ? fopen(path, "wb") : NULL;
+#else
+	const char* dir = getenv("TMPDIR");
+	if (!dir || !*dir) {
+		dir = "/tmp";
+	}
+	size_t plen = strlen(dir) + sizeof("/libtatsu-ca-XXXXXX");
+	path = malloc(plen);
+	if (!path) {
+		return NULL;
+	}
+	snprintf(path, plen, "%s/libtatsu-ca-XXXXXX", dir);
+	int fd = mkstemp(path);
+	if (fd >= 0) {
+		f = fdopen(fd, "wb");
+		if (!f) {
+			close(fd);
+		}
+	}
+#endif
+	if (!f) {
+		if (path) {
+			unlink(path);
+		}
+		free(path);
+		return NULL;
+	}
+	size_t len = sizeof(apple_root_ca_pem) - 1;
+	int ok = (fwrite(apple_root_ca_pem, 1, len, f) == len);
+	ok = (fclose(f) == 0) && ok;
+	if (!ok) {
+		unlink(path);
+		free(path);
+		return NULL;
+	}
+	return path;
+}
+
+/* returns 1 if url is an https URL on apple.com or any of its subdomains */
+static int is_apple_https_url(const char* url)
+{
+	if (!url || strncasecmp(url, "https://", 8) != 0) {
+		return 0;
+	}
+	const char* host = url + 8;
+	size_t len = strcspn(host, "/:?#");
+	const char* at = memchr(host, '@', len);
+	if (at) {
+		/* userinfo present; host follows it */
+		host = at + 1;
+		len = strcspn(host, "/:?#");
+	}
+	static const char domain[] = "apple.com";
+	size_t dlen = sizeof(domain) - 1;
+	if (len < dlen || strncasecmp(host + len - dlen, domain, dlen) != 0) {
+		return 0;
+	}
+	return (len == dlen || host[len - dlen - 1] == '.');
+}
 
 static void error(const char* fmt, ...)
 {
@@ -1747,6 +1824,8 @@ plist_t tss_request_send(plist_t tss_request, const char* server_url_string)
 		if (handle == NULL) {
 			break;
 		}
+		int use_apple_ca = 0;
+		char* ca_file = NULL;
 		struct curl_slist* header = NULL;
 		header = curl_slist_append(header, "Cache-Control: no-cache");
 		header = curl_slist_append(header, "Content-type: text/xml; charset=\"utf-8\"");
@@ -1786,6 +1865,7 @@ plist_t tss_request_send(plist_t tss_request, const char* server_url_string)
 		curl_easy_setopt(handle, CURLOPT_POSTFIELDSIZE, (long)strlen(request));
 		if (server_url_string) {
 			curl_easy_setopt(handle, CURLOPT_URL, server_url_string);
+			use_apple_ca = is_apple_https_url(server_url_string);
 			debug("Request URL set to %s\n", server_url_string);
 		} else {
 			const char* url;
@@ -1795,7 +1875,32 @@ plist_t tss_request_send(plist_t tss_request, const char* server_url_string)
 				/* with verification enabled, skip the plain http URLs */
 			} while (ssl_verify && strncmp(url, "http:", 5) == 0);
 			curl_easy_setopt(handle, CURLOPT_URL, url);
+			use_apple_ca = 1;
 			debug("Request URL set to %s\n", url);
+		}
+		if (ssl_verify && use_apple_ca) {
+			/* many CA stores (e.g. on Linux) lack Apple Root CA, so trust the embedded one for Apple servers only */
+			int have_ca = 0;
+#if LIBCURL_VERSION_NUM >= 0x074D00
+			/* CURLOPT_CAINFO_BLOB needs libcurl 7.77.0 at runtime too */
+			curl_version_info_data* vi = curl_version_info(CURLVERSION_NOW);
+			if (vi && vi->version_num >= 0x074D00) {
+				struct curl_blob ca_blob;
+				ca_blob.data = (void*)apple_root_ca_pem;
+				ca_blob.len = sizeof(apple_root_ca_pem) - 1;
+				ca_blob.flags = CURL_BLOB_COPY;
+				have_ca = (curl_easy_setopt(handle, CURLOPT_CAINFO_BLOB, &ca_blob) == CURLE_OK);
+			}
+#endif
+			if (!have_ca) {
+				/* older libcurl: pass the CA as a temporary file instead */
+				ca_file = write_apple_ca_tempfile();
+				if (ca_file) {
+					curl_easy_setopt(handle, CURLOPT_CAINFO, ca_file);
+				} else {
+					error("Could not write temporary CA file, using system CA store\n");
+				}
+			}
 		}
 		if (debug_level >= 2) {
 			curl_easy_setopt(handle, CURLOPT_VERBOSE, 1L);
@@ -1806,6 +1911,10 @@ plist_t tss_request_send(plist_t tss_request, const char* server_url_string)
 		CURLcode curl_res = curl_easy_perform(handle);
 		curl_slist_free_all(header);
 		curl_easy_cleanup(handle);
+		if (ca_file) {
+			unlink(ca_file);
+			free(ca_file);
+		}
 
 		if (curl_res != CURLE_OK) {
 			error("%s\n", curl_error_message[0] ? curl_error_message : curl_easy_strerror(curl_res));
