@@ -83,7 +83,7 @@ AM_CONDITIONAL(WIN32, test x$win32 = xtrue)
 AS_COMPILER_FLAGS(GLOBAL_CFLAGS, "-Wall -Wextra -Wmissing-declarations -Wredundant-decls -Wshadow -Wpointer-arith -Wwrite-strings -Wswitch-default -Wno-unused-parameter -fsigned-char -fvisibility=hidden")
 
 if test "x$enable_static" = "xyes" -a "x$enable_shared" = "xno"; then
-  GLOBAL_CFLAGS+=" -DLIBTATSU_STATIC"
+  GLOBAL_CFLAGS="$GLOBAL_CFLAGS -DLIBTATSU_STATIC"
 fi
 
 AC_SUBST(GLOBAL_CFLAGS)
